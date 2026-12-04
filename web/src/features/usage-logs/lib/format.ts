@@ -505,6 +505,8 @@ const AUDIT_TEMPLATES: Record<string, string> = {
     'Passkey domain change blocked: {{domains}}; affected {{known}}; unknown {{unknown}}',
   'option.passkey_domains_failed': 'Passkey domain update failed',
   'system.update': 'Install update',
+  'system.rollback': 'Roll back',
+  'system.update_sources': 'Save update sources',
   'option.payment_compliance': 'Confirmed payment compliance',
   'option.reset_ratio': 'Reset model ratios',
   'option.clear_affinity_cache': 'Cleared channel affinity cache',

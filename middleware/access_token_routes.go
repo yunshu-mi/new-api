@@ -59,6 +59,10 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/verify":                    accessTokenAnyRule,
 	"GET /api/system-update":              accessTokenSessionRule,
 	"POST /api/system-update":             accessTokenSessionRule,
+	"GET /api/system-update/panel":        accessTokenSessionRule,
+	"POST /api/system-update/check":       accessTokenSessionRule,
+	"PUT /api/system-update/source":       accessTokenSessionRule,
+	"POST /api/system-update/rollback":    accessTokenSessionRule,
 
 	// router/api-router.go: /api/user (self)
 	"GET /api/user/sessions":                       accessTokenSessionRule,

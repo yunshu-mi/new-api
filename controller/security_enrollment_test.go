@@ -755,12 +755,19 @@ func TestSystemUpdateRequiresRootAndSingleUseTargetProof(t *testing.T) {
 	require.NoError(t, err)
 	requested := make(chan string, 1)
 	updater := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var target struct{ Version string }
-		if r.Method != http.MethodPost || r.URL.Path != "/update" || common.DecodeJson(r.Body, &target) != nil {
+		var target struct {
+			Version  string
+			BackupID string `json:"backup_id"`
+		}
+		if r.Method != http.MethodPost || (r.URL.Path != "/update" && r.URL.Path != "/rollback") || common.DecodeJson(r.Body, &target) != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		requested <- target.Version
+		if target.BackupID != "" {
+			requested <- target.BackupID
+		} else {
+			requested <- target.Version
+		}
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = w.Write([]byte(`{"phase":"running","version":"v1.1"}`))
 	})}
@@ -780,6 +787,11 @@ func TestSystemUpdateRequiresRootAndSingleUseTargetProof(t *testing.T) {
 
 	router := gin.New()
 	router.POST("/api/system-update", middleware.RootAuth(), StartSystemUpdate)
+	router.POST("/api/system-update/rollback", middleware.RootAuth(), StartSystemRollback)
+	const backupID = "backup-20261204T150405Z-123"
+	requestRollback := func(bundle, id, proof string) *httptest.ResponseRecorder {
+		return accessTokenRequest(router, http.MethodPost, "/api/system-update/rollback", bundle, proof, `{"backup_id":"`+id+`"}`)
+	}
 	requestUpdate := func(bundle, version, proof string) *httptest.ResponseRecorder {
 		return accessTokenRequest(router, http.MethodPost, "/api/system-update", bundle, proof, `{"version":"`+version+`"}`)
 	}
@@ -787,6 +799,10 @@ func TestSystemUpdateRequiresRootAndSingleUseTargetProof(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, http.StatusOK, requestUpdate(bundle.AccessToken, "v1.1", "").Code)
 	_, err = service.GetVerificationRequirements(identity, service.VerificationScopeSystemUpdate)
+	assert.ErrorIs(t, err, service.ErrVerificationForbidden)
+
+	assert.NotEqual(t, http.StatusOK, requestRollback(bundle.AccessToken, backupID, "").Code)
+	_, err = service.GetVerificationRequirements(identity, service.VerificationScopeSystemRollback)
 	assert.ErrorIs(t, err, service.ErrVerificationForbidden)
 
 	require.NoError(t, model.DB.Model(user).Update("role", common.RoleRootUser).Error)
@@ -824,6 +840,29 @@ func TestSystemUpdateRequiresRootAndSingleUseTargetProof(t *testing.T) {
 	require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("purpose = ?", model.AuthFlowPurposeSecurityProof).
 		Update("expires_at", time.Now().Add(-time.Minute)).Error)
 	assert.False(t, decodeSecurityEnrollmentResponse(t, requestUpdate(bundle.AccessToken, "v1.1", expired)).Success)
+
+	missing = decodeSecurityEnrollmentResponse(t, requestRollback(bundle.AccessToken, backupID, ""))
+	assert.Equal(t, "SECURITY_PROOF_REQUIRED", missing.Code)
+	operation = service.VerificationOperation{
+		Scope: service.VerificationScopeSystemRollback, Context: []byte(`{"backup_id":"` + backupID + `"}`),
+	}
+	proof = issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+	wrong = decodeSecurityEnrollmentResponse(t, requestRollback(bundle.AccessToken, "backup-20261204T150405Z-456", proof))
+	assert.Equal(t, "SECURITY_PROOF_CONTEXT_MISMATCH", wrong.Code)
+	accepted = decodeSecurityEnrollmentResponse(t, requestRollback(bundle.AccessToken, backupID, proof))
+	require.True(t, accepted.Success, accepted.Message)
+	select {
+	case id := <-requested:
+		assert.Equal(t, backupID, id)
+	default:
+		t.Fatal("the updater did not receive the authorized backup ID")
+	}
+	replayed = decodeSecurityEnrollmentResponse(t, requestRollback(bundle.AccessToken, backupID, proof))
+	assert.Equal(t, "SECURITY_PROOF_CONSUMED", replayed.Code)
+	expired = issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+	require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("purpose = ?", model.AuthFlowPurposeSecurityProof).
+		Update("expires_at", time.Now().Add(-time.Minute)).Error)
+	assert.False(t, decodeSecurityEnrollmentResponse(t, requestRollback(bundle.AccessToken, backupID, expired)).Success)
 }
 
 func TestSecurityEnrollmentProofStartsOnlyOneSetup(t *testing.T) {

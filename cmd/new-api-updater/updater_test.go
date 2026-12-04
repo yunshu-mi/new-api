@@ -145,6 +145,113 @@ func TestComposeUpgradeAndRollback(t *testing.T) {
 	}
 }
 
+func TestComposeManualRollback(t *testing.T) {
+	const backupID = "backup-20261204T150405Z-123"
+	currentImage := systemupdate.Image + "@sha256:" + strings.Repeat("a", 64)
+	backupImage := systemupdate.Image + "@sha256:" + strings.Repeat("b", 64)
+	for _, tc := range []struct {
+		name, want string
+		tampered   bool
+		events     []string
+	}{
+		{"verified snapshot", "rolled_back", false, []string{"verify old", "stop", "backup", "verify current", "stop", "verify old", "restore old", "up", "ready v1.0"}},
+		{"damaged snapshot", "backup_unavailable", true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			overlay := filepath.Join(dir, "compose.new-api-updater.yml")
+			require.NoError(t, os.WriteFile(overlay, []byte(overlayContent(currentImage)), 0600))
+			snapshotRoot := filepath.Join(dir, "backups")
+			snapshotDir := filepath.Join(snapshotRoot, backupID)
+			require.NoError(t, os.MkdirAll(snapshotDir, 0700))
+			oldSnapshot := filepath.Join(snapshotDir, "snapshot")
+			require.NoError(t, os.WriteFile(oldSnapshot, []byte("old data"), 0600))
+			checksum, err := snapshotChecksum(oldSnapshot)
+			require.NoError(t, err)
+			require.NoError(t, saveBackupRecord(snapshotDir, "v1.0", backupImage, checksum))
+			if tc.tampered {
+				require.NoError(t, os.WriteFile(oldSnapshot, []byte("damaged data"), 0600))
+			}
+			var events []string
+			deployment := composeDeployment{
+				base: "compose.yml", project: "existing", overlay: overlay, snapshotRoot: snapshotRoot,
+				ready: func(_ context.Context, version string) bool {
+					events = append(events, "ready "+version)
+					return true
+				},
+				snapshot: func(_ context.Context, action, path string) error {
+					if action == "backup" {
+						events = append(events, action)
+						return os.WriteFile(path, []byte("current data"), 0600)
+					}
+					label, want := "current", "current data"
+					if path == oldSnapshot {
+						label, want = "old", "old data"
+					}
+					events = append(events, action+" "+label)
+					data, err := os.ReadFile(path)
+					require.NoError(t, err)
+					assert.Equal(t, want, string(data))
+					return nil
+				},
+				docker: func(_ context.Context, args ...string) ([]byte, error) {
+					switch args[0] {
+					case "container":
+						return []byte("sha256:" + strings.Repeat("c", 64)), nil
+					case "image":
+						if args[len(args)-1] == backupImage {
+							return nil, nil
+						}
+						return []byte(`["` + currentImage + `"]`), nil
+					}
+					switch args[7] {
+					case "ps":
+						return []byte("current-container"), nil
+					case "exec":
+						return []byte(`{"success":true,"data":{"version":"v1.1"}}`), nil
+					case "stop", "up":
+						events = append(events, args[7])
+					case "config":
+					default:
+						t.Fatalf("unexpected docker arguments: %v", args)
+					}
+					return nil, nil
+				},
+			}
+			assert.Equal(t, tc.want, deployment.restoreBackup(t.Context(), backupID))
+			assert.Equal(t, tc.events, events)
+			gotOverlay, err := os.ReadFile(overlay)
+			require.NoError(t, err)
+			if tc.tampered {
+				assert.Equal(t, overlayContent(currentImage), string(gotOverlay))
+				return
+			}
+			assert.Equal(t, overlayContent(backupImage), string(gotOverlay))
+			backups := deployment.listBackups()
+			require.Len(t, backups, 2)
+			assert.Equal(t, "v1.1", backups[0].Version)
+			assert.Equal(t, backupID, backups[1].ID)
+		})
+	}
+}
+
+func TestMirrorPullUsesCanonicalGHCRDigest(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	want := systemupdate.MirrorImage + "@" + digest
+	deployment := composeDeployment{
+		sources: systemupdate.Sources{GitHub: "proxy", Registry: "mirror"},
+		resolveDigest: func(_ context.Context, version string) (string, error) {
+			assert.Equal(t, "v1.1", version)
+			return digest, nil
+		},
+		docker: func(_ context.Context, args ...string) ([]byte, error) {
+			assert.Equal(t, []string{"image", "pull", want}, args)
+			return nil, nil
+		},
+	}
+	assert.Equal(t, want, deployment.pullRelease(t.Context(), "v1.1"))
+}
+
 func TestAgentRejectsRequestsWhilePreviousUpdateNeedsRecovery(t *testing.T) {
 	for phase, code := range map[string]int{"running": http.StatusConflict, "manual_intervention": http.StatusPreconditionFailed, "interrupted": http.StatusPreconditionFailed} {
 		t.Run(phase, func(t *testing.T) {
