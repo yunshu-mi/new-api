@@ -36,7 +36,7 @@ func main() {
 func run() error {
 	base := flag.String("compose", "", "Path to the existing Compose file")
 	project := flag.String("project", "", "Name of the existing Compose project")
-	backup := flag.String("backup", "", "Absolute path to the host backup executable")
+	backup := flag.String("backup", "", "Absolute path to the host snapshot executable (backup, verify, restore)")
 	initOverlay := flag.Bool("init", false, "Create the Compose override without starting the updater")
 	flag.Parse()
 
@@ -49,19 +49,26 @@ func run() error {
 	projectDirectory := filepath.Dir(*base)
 	deployment := composeDeployment{
 		base: *base, project: *project,
-		overlay:   filepath.Join(projectDirectory, "compose.new-api-updater.yml"),
-		published: isPublishedRelease,
+		overlay:      filepath.Join(projectDirectory, "compose.new-api-updater.yml"),
+		snapshotRoot: filepath.Join(filepath.Dir(systemupdate.HostSocketDirectory), "backups"),
+		published:    isPublishedRelease,
 		docker: func(ctx context.Context, args ...string) ([]byte, error) {
 			command := exec.CommandContext(ctx, "docker", args...)
 			command.Dir = projectDirectory
 			return command.Output()
 		},
-		backup: func(ctx context.Context) error {
-			command := exec.CommandContext(ctx, *backup)
+		snapshot: func(ctx context.Context, action, path string) error {
+			command := exec.CommandContext(ctx, *backup, action, path)
 			command.Dir = projectDirectory
+			command.Env = append(command.Environ(),
+				"NEW_API_COMPOSE_FILE="+*base,
+				"NEW_API_COMPOSE_PROJECT="+*project,
+				"NEW_API_COMPOSE_OVERRIDE="+filepath.Join(projectDirectory, "compose.new-api-updater.yml"),
+			)
 			return command.Run()
 		},
 	}
+	deployment.ready = deployment.waitReady
 	if *initOverlay {
 		file, err := os.OpenFile(deployment.overlay, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err != nil {
@@ -142,7 +149,7 @@ func (a *agent) routes(lifetime context.Context) http.Handler {
 			w.WriteHeader(http.StatusConflict)
 			return
 		}
-		if a.state.Phase == "startup_failed" || a.state.Phase == "health_failed" || a.state.Phase == "interrupted" {
+		if a.state.Phase == "startup_failed" || a.state.Phase == "health_failed" || a.state.Phase == "interrupted" || a.state.Phase == "manual_intervention" {
 			w.WriteHeader(http.StatusPreconditionFailed)
 			return
 		}

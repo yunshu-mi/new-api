@@ -67,7 +67,7 @@ export function SystemUpdateInstallation(props: {
         context: { version },
         title: t('Install version {{version}}', { version }),
         description: t(
-          'Verify your identity to install this update. The service will restart.'
+          'Verify your identity to install this update. Rollback restores the pre-update snapshot and can discard later writes.'
         ),
       })
       if (proof) return installSystemUpdate(version, proof.proof_token)
@@ -95,6 +95,12 @@ export function SystemUpdateInstallation(props: {
     case 'succeeded':
       message = t('Update completed')
       break
+    case 'rolled_back':
+      message = t('Update failed. The previous version was restored.')
+      break
+    case 'manual_intervention':
+      message = t('Automatic recovery failed. Check the host updater logs.')
+      break
     case 'image_unavailable':
       message = t('The release image is not ready. Try again later.')
       break
@@ -112,7 +118,8 @@ export function SystemUpdateInstallation(props: {
   const recoveryNeeded =
     phase === 'startup_failed' ||
     phase === 'health_failed' ||
-    phase === 'interrupted'
+    phase === 'interrupted' ||
+    phase === 'manual_intervention'
 
   return (
     <>

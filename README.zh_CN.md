@@ -224,7 +224,7 @@ docker compose logs -f new-api
 
 ### 后台安装正式版本
 
-使用 `yunshu-mi/new-api` 的镜像且由 Linux 上的 Docker Compose 管理单个 `new-api` 服务时，可以在「系统设置 → 系统运维 → 系统维护」安装正式 Release。只有超级管理员完成二次验证后才能发起安装。宿主机更新器在替换应用容器前运行指定的备份程序，并等待新容器报告预期版本。
+使用 `yunshu-mi/new-api` 的镜像且由 Linux 上的 Docker Compose 管理单个 `new-api` 服务时，可以在「系统设置 → 系统运维 → 系统维护」安装正式 Release。只有超级管理员完成二次验证后才能发起安装。宿主机更新器先拉取目标镜像，停止旧应用后生成并校验备份，再用目标镜像独立执行数据库迁移。启动新应用后需要连续通过版本检查。迁移、启动或检查失败会尝试自动恢复旧镜像和更新前的备份。
 
 首次启用时，从包含更新器的正式镜像提取程序。替换下面的版本、Compose 路径和 Compose 项目名，使用现有部署的配置：
 
@@ -235,7 +235,17 @@ sudo install -m 0755 new-api-updater /usr/local/bin/new-api-updater
 sudo new-api-updater -init -compose /opt/new-api/docker-compose.yml -project new-api
 ```
 
-把项目现有的数据库及数据备份封装成宿主机上的可执行文件。备份退出非零时，更新器停止安装。使用 systemd 时，将以下内容保存为 `/etc/systemd/system/new-api-updater.service`：
+使用此流程前，确认同一数据库没有其他应用实例继续写入。用 `-backup` 指定宿主机上的快照程序。程序在 Compose 项目目录运行，可通过 `NEW_API_COMPOSE_FILE`、`NEW_API_COMPOSE_PROJECT` 和 `NEW_API_COMPOSE_OVERRIDE` 找到部署配置。程序接收两个参数，依次是操作名和文件绝对路径。
+
+| 操作 | 快照程序应完成的工作 |
+| --- | --- |
+| `backup` | 将主数据库、独立日志库（如有）及应用持久化数据写入指定的单个快照文件。此时应用已停止。 |
+| `verify` | 只读校验快照结构、数据库备份和数据目录是否可恢复。任何一项失败都应返回非零。 |
+| `restore` | 用已校验的快照恢复数据库和持久化数据。仅在目标服务已停止后调用。 |
+
+更新器在 `/var/lib/new-api-updater/backups` 保存已通过校验的快照及 SHA-256。备份或校验失败时重新启动旧容器，并保留原数据。自动回退会恢复到更新前的备份时间点，新服务期间的写入可能丢失。
+
+使用 systemd 时，将以下内容保存为 `/etc/systemd/system/new-api-updater.service`。
 
 ```ini
 [Unit]
@@ -261,7 +271,7 @@ WantedBy=multi-user.target
 docker compose -p new-api -f docker-compose.yml -f compose.new-api-updater.yml up -d --no-deps --pull always new-api
 ```
 
-后续始终使用这两个 Compose 文件管理部署。安装成功后，覆盖文件固定目标镜像摘要；安装前的覆盖文件保存在 `compose.new-api-updater.yml.previous`。如果新版本启动或健康检查失败，先核对宿主机更新器日志及数据库迁移状态，再按服务器的恢复流程处理。恢复并确认服务正常后，停止更新器，移走 `compose.new-api-updater.yml.state`，再启动更新器以恢复后台更新。
+后续始终使用这两个 Compose 文件管理部署。安装成功后，覆盖文件固定目标镜像摘要，更新前的配置保存在 `compose.new-api-updater.yml.previous`。自动回退失败或宿主机更新中断时，后台会阻止重试。先核对宿主机日志、快照和迁移状态，按服务器的恢复流程处理。恢复并确认服务正常后，停止更新器，移走 `compose.new-api-updater.yml.state`，再启动更新器以恢复后台更新。
 
 ### 存储与配置
 

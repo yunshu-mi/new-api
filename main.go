@@ -5,6 +5,7 @@ import (
 	"context"
 	"embed"
 	"errors"
+	"flag"
 	"log"
 	"net"
 	"net/http"
@@ -48,6 +49,8 @@ var buildFS embed.FS
 //go:embed web/dist/index.html
 var indexPage []byte
 
+var migrateOnly = flag.Bool("migrate-only", false, "apply database migrations and exit without starting the server")
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "plugin" {
 		os.Exit(jsplugin.RunCLI(os.Args[2:], os.Stdout, os.Stderr))
@@ -61,6 +64,13 @@ func main() {
 	err := InitResources()
 	if err != nil {
 		common.FatalLog(common.LogText("failed to initialize resources: %s", err.Error()))
+		return
+	}
+
+	if *migrateOnly {
+		if err := model.CloseDB(); err != nil {
+			common.FatalLog(common.LogText("failed to close database: %s", err.Error()))
+		}
 		return
 	}
 
@@ -326,6 +336,9 @@ func InitResources() error {
 
 	// 加载环境变量
 	common.InitEnv()
+	if *migrateOnly && !common.IsMasterNode {
+		return errors.New("-migrate-only requires a master node")
+	}
 
 	logger.SetupLogger()
 
@@ -362,9 +375,15 @@ func InitResources() error {
 	// Initialize options, should after model.InitDB()
 	if common.IsMasterNode {
 		if err := model.MigrateRetiredFrontendOptions(); err != nil {
+			if *migrateOnly {
+				return err
+			}
 			common.SysError(common.LogText("failed to migrate retired frontend options: %s", err.Error()))
 		}
 		if err := model.MigrateSensitiveWords(); err != nil {
+			if *migrateOnly {
+				return err
+			}
 			common.SysError(common.LogText("failed to migrate sensitive words: %s", err.Error()))
 		}
 	}
@@ -375,7 +394,7 @@ func InitResources() error {
 
 	// Initialize SQL Database
 	err = model.InitLogDB()
-	if err != nil {
+	if err != nil || *migrateOnly {
 		return err
 	}
 
