@@ -103,6 +103,21 @@ afterEach(() => {
   useSystemConfigStore.setState(initialSystemConfig)
   document.documentElement.classList.remove('light', 'dark')
   localStorage.clear()
+  delete window.turnstile
+})
+
+it('fills the sign-in form width when the human check has room', async () => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(350)
+  const renderWidget = vi.fn()
+  window.turnstile = { render: renderWidget }
+  renderSignIn({ turnstile_check: true, turnstile_site_key: 'test-site' })
+
+  await waitFor(() =>
+    expect(renderWidget).toHaveBeenCalledWith(
+      expect.any(HTMLElement),
+      expect.objectContaining({ size: 'flexible' })
+    )
+  )
 })
 
 it('uses the saved dark theme and its logo on sign-in and after navigation', async () => {

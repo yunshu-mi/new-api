@@ -31,6 +31,7 @@ interface TurnstileProps {
   onVerify: (token: string) => void
   onExpire?: () => void
   className?: string
+  fullWidth?: boolean
 }
 
 export function Turnstile({
@@ -38,15 +39,21 @@ export function Turnstile({
   onVerify,
   onExpire,
   className,
+  fullWidth = false,
 }: TurnstileProps) {
   const ref = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     const render = () => {
       if (!ref.current || !window.turnstile) return
+      let size: 'normal' | 'flexible' | 'compact' = 'normal'
+      if (fullWidth) {
+        size = ref.current.clientWidth >= 300 ? 'flexible' : 'compact'
+      }
       try {
         window.turnstile.render(ref.current, {
           sitekey: siteKey,
+          size,
           callback: (token: string) => onVerify(token),
           'error-callback': () => onExpire?.(),
           'expired-callback': () => onExpire?.(),
@@ -70,7 +77,7 @@ export function Turnstile({
     s.defer = true
     s.onload = () => render()
     document.head.appendChild(s)
-  }, [siteKey, onVerify, onExpire])
+  }, [siteKey, onVerify, onExpire, fullWidth])
 
   return <div ref={ref} className={className} />
 }

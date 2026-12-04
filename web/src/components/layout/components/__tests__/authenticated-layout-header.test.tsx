@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { readFileSync } from 'node:fs'
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -292,6 +294,41 @@ describe('authenticated layout header', () => {
     expect(
       within(footer).getByRole('button', { name: 'Collapse', expanded: true })
     ).toBeVisible()
+    client.clear()
+  })
+
+  it('shares the sidebar hover colors and corners when collapsing or expanding', async () => {
+    vi.stubGlobal('innerWidth', 1440)
+    const client = new QueryClient()
+    client.setQueryData(['status'], {})
+    render(
+      <QueryClientProvider client={client}>
+        <AuthenticatedLayout>Page content</AuthenticatedLayout>
+      </QueryClientProvider>,
+      { wrapper: TestAppearanceProviders }
+    )
+    const theme = new CSSStyleSheet()
+    theme.replaceSync(readFileSync('src/styles/theme.css', 'utf8'))
+    const user = userEvent.setup()
+    const themeToggle = screen.getByRole('button', { name: 'Dark mode' })
+    await user.hover(themeToggle)
+    const sidebarRules = [...theme.cssRules]
+      .filter((rule) => rule instanceof CSSStyleRule)
+      .filter((rule) => themeToggle.matches(rule.selectorText))
+    const sharedRules = ['border-radius', 'background-color', 'color'].map(
+      (property) =>
+        sidebarRules.find((rule) => rule.style.getPropertyValue(property))
+    )
+
+    for (const name of ['Collapse', 'Expand']) {
+      const toggle = screen.getByRole('button', { name })
+      await user.hover(toggle)
+      for (const rule of sharedRules) {
+        assert(rule)
+        expect(toggle.matches(rule.selectorText), rule.selectorText).toBe(true)
+      }
+      await user.click(toggle)
+    }
     client.clear()
   })
 
