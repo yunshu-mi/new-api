@@ -123,7 +123,6 @@ export function ApiInfoItemComponent(props: ApiInfoItemProps) {
           </div>
         </ItemContent>
         <ItemActions className='gap-0.5'>
-          {copyButton}
           <Button
             variant='ghost'
             size='sm'
@@ -134,6 +133,7 @@ export function ApiInfoItemComponent(props: ApiInfoItemProps) {
           >
             <Zap className='size-3.5' />
           </Button>
+          {copyButton}
         </ItemActions>
       </Item>
     )

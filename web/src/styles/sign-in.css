@@ -172,12 +172,16 @@
   border: 0;
   border-radius: calc(var(--radius) * 0.9);
   color: var(--primary-foreground);
-  background: var(--primary);
+  background-color: var(--button-primary, var(--primary));
   font-size: 14px;
   font-weight: 600;
 }
 .sign-in-form .sign-in-submit:hover {
-  filter: brightness(0.96);
+  background-color: color-mix(
+    in oklab,
+    var(--button-primary, var(--primary)) 80%,
+    transparent
+  );
 }
 .sign-in-register {
   color: var(--sign-in-muted);
