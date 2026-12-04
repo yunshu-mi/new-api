@@ -15,6 +15,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -67,6 +68,11 @@ func setupSecurityEnrollmentTest(t *testing.T) (*model.User, service.AuthIdentit
 		db, _ = newAuditTestDatabase(t, dialect, dsn)
 	}
 	logDB, _ := newAuditTestDatabase(t, dialect, dsn)
+	if dialect == "sqlite" {
+		logConnection, err := logDB.DB()
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, logConnection.Close()) })
+	}
 	db.Logger = logger.Default.LogMode(logger.Silent)
 	logDB.Logger = logger.Default.LogMode(logger.Silent)
 	versionQuery := "SELECT VERSION()"
@@ -733,6 +739,91 @@ func TestSecurityEnrollmentPasswordProofIsBoundToSessionAndAction(t *testing.T) 
 	require.NoError(t, model.DB.Model(user).Update("auth_version", 2).Error)
 	_, err = service.ConsumeOperationProof(proof.ProofToken, identity, service.VerificationOperation{Scope: "2fa.setup"})
 	assert.ErrorIs(t, err, service.ErrLoginSessionRevoked)
+}
+
+func TestSystemUpdateRequiresRootAndSingleUseTargetProof(t *testing.T) {
+	user, identity := setupSecurityEnrollmentTest(t)
+	oldVersion := common.Version
+	common.Version = "v1.0"
+	t.Cleanup(func() { common.Version = oldVersion })
+	socketFile, err := os.CreateTemp("", "na-updater-*.sock")
+	require.NoError(t, err)
+	socket := socketFile.Name()
+	require.NoError(t, socketFile.Close())
+	require.NoError(t, os.Remove(socket))
+	listener, err := net.Listen("unix", socket)
+	require.NoError(t, err)
+	requested := make(chan string, 1)
+	updater := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var target struct{ Version string }
+		if r.Method != http.MethodPost || r.URL.Path != "/update" || common.DecodeJson(r.Body, &target) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		requested <- target.Version
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"phase":"running","version":"v1.1"}`))
+	})}
+	stopped := make(chan struct{})
+	go func() {
+		_ = updater.Serve(listener)
+		close(stopped)
+	}()
+	t.Cleanup(func() {
+		_ = updater.Close()
+		<-stopped
+	})
+	t.Setenv("NEW_API_UPDATER_SOCKET", socket)
+
+	require.NoError(t, model.DB.Model(user).Update("role", common.RoleAdminUser).Error)
+	require.NoError(t, model.PublishUserAuthCache(user.Id))
+
+	router := gin.New()
+	router.POST("/api/system-update", middleware.RootAuth(), StartSystemUpdate)
+	requestUpdate := func(bundle, version, proof string) *httptest.ResponseRecorder {
+		return accessTokenRequest(router, http.MethodPost, "/api/system-update", bundle, proof, `{"version":"`+version+`"}`)
+	}
+	bundle, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "update-test")
+	require.NoError(t, err)
+	assert.NotEqual(t, http.StatusOK, requestUpdate(bundle.AccessToken, "v1.1", "").Code)
+	_, err = service.GetVerificationRequirements(identity, service.VerificationScopeSystemUpdate)
+	assert.ErrorIs(t, err, service.ErrVerificationForbidden)
+
+	require.NoError(t, model.DB.Model(user).Update("role", common.RoleRootUser).Error)
+	require.NoError(t, model.PublishUserAuthCache(user.Id))
+	bundle, err = service.CreateLoginSession(user.Id, "password", "127.0.0.1", "update-test")
+	require.NoError(t, err)
+	identity, err = service.ParseAccessToken(bundle.AccessToken)
+	require.NoError(t, err)
+	requirements, err := service.GetVerificationRequirements(identity, service.VerificationScopeSystemUpdate)
+	require.NoError(t, err)
+	require.NotEmpty(t, requirements.Methods)
+	assert.Equal(t, service.VerificationMethodPassword, requirements.Methods[0].Method)
+
+	missing := decodeSecurityEnrollmentResponse(t, requestUpdate(bundle.AccessToken, "v1.1", ""))
+	assert.Equal(t, "SECURITY_PROOF_REQUIRED", missing.Code)
+	operation := service.VerificationOperation{
+		Scope: service.VerificationScopeSystemUpdate, Context: []byte(`{"version":"v1.1"}`),
+	}
+	proof := issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+	wrong := decodeSecurityEnrollmentResponse(t, requestUpdate(bundle.AccessToken, "v1.2", proof))
+	assert.Equal(t, "SECURITY_PROOF_CONTEXT_MISMATCH", wrong.Code)
+	downgrade := decodeSecurityEnrollmentResponse(t, requestUpdate(bundle.AccessToken, "v0.9", proof))
+	assert.Equal(t, "Select a newer stable version", downgrade.MessageKey)
+	accepted := decodeSecurityEnrollmentResponse(t, requestUpdate(bundle.AccessToken, "v1.1", proof))
+	require.True(t, accepted.Success, accepted.Message)
+	select {
+	case version := <-requested:
+		assert.Equal(t, "v1.1", version)
+	default:
+		t.Fatal("the updater did not receive the authorized target")
+	}
+	replayed := decodeSecurityEnrollmentResponse(t, requestUpdate(bundle.AccessToken, "v1.1", proof))
+	assert.Equal(t, "SECURITY_PROOF_CONSUMED", replayed.Code)
+	expired := issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+	require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("purpose = ?", model.AuthFlowPurposeSecurityProof).
+		Update("expires_at", time.Now().Add(-time.Minute)).Error)
+	assert.False(t, decodeSecurityEnrollmentResponse(t, requestUpdate(bundle.AccessToken, "v1.1", expired)).Success)
 }
 
 func TestSecurityEnrollmentProofStartsOnlyOneSetup(t *testing.T) {

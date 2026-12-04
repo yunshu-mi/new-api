@@ -35,6 +35,22 @@ type SystemVersion = {
   revision: bigint
 }
 
+const upstreamReleaseRepository = 'QuantumNous/new-api'
+export const managedReleaseRepository = 'yunshu-mi/new-api'
+
+export function getSystemReleaseRepository(): string {
+  return import.meta.env.VITE_SYSTEM_RELEASE_REPOSITORY ===
+    managedReleaseRepository
+    ? managedReleaseRepository
+    : upstreamReleaseRepository
+}
+
+export function isManagedStableTag(tag: string): boolean {
+  return (
+    tag.length <= 128 && /^v[0-9]+(?:\.[0-9]+)+$/.test(tag) && /[1-9]/.test(tag)
+  )
+}
+
 const releaseStages: Record<string, number> = {
   alpha: 0,
   beta: 1,
@@ -50,7 +66,7 @@ export function parseSystemVersion(
   const match = value
     ?.trim()
     .match(
-      /^v?(\d+(?:\.\d+){2,})(?:-(alpha|beta|rc|patch)(?:\.(\d+))?(?:-i18nfix\.(\d+))?)?(?:\+[\da-zA-Z.-]+)?$/
+      /^v?(\d+(?:\.\d+)+)(?:-(alpha|beta|rc|patch)(?:\.(\d+))?(?:-i18nfix\.(\d+))?)?(?:\+[\da-zA-Z.-]+)?$/
     )
   if (!match || (match[4] && match[2] !== 'rc')) return null
 
@@ -111,5 +127,5 @@ export function selectLatestRelease(payload: unknown): SystemRelease | null {
 }
 
 export function getSystemReleaseUrl(release: SystemRelease): string {
-  return `https://github.com/QuantumNous/new-api/releases/tag/${encodeURIComponent(release.tag_name)}`
+  return `https://github.com/${getSystemReleaseRepository()}/releases/tag/${encodeURIComponent(release.tag_name)}`
 }

@@ -211,6 +211,10 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/subscription/epay/notify", controller.SubscriptionEpayNotify)
 		apiRouter.GET("/subscription/epay/return", controller.SubscriptionEpayReturn)
 		apiRouter.POST("/subscription/epay/return", anonymousRequestBodyLimit, controller.SubscriptionEpayReturn)
+		systemUpdateRoute := apiRouter.Group("/system-update", middleware.RootAuth(), middleware.DisableCache())
+		systemUpdateRoute.GET("", controller.GetSystemUpdateState)
+		systemUpdateRoute.POST("", middleware.CriticalRateLimit(), controller.StartSystemUpdate)
+
 		optionRoute := apiRouter.Group("/option")
 		optionRoute.Use(middleware.RootAuth())
 		{

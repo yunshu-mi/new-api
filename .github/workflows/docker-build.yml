@@ -64,6 +64,8 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           push: true
+          build-args: |
+            VITE_SYSTEM_RELEASE_REPOSITORY=${{ github.repository }}
           tags: |
             ${{ env.IMAGE_NAME }}:${{ env.TAG }}-${{ matrix.arch }}
             ${{ env.IMAGE_NAME }}:latest-${{ matrix.arch }}

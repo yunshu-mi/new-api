@@ -53,6 +53,13 @@ export default defineConfig(({ envMode }) => {
       },
     },
     source: {
+      define: {
+        'import.meta.env.VITE_SYSTEM_RELEASE_REPOSITORY': JSON.stringify(
+          process.env.VITE_SYSTEM_RELEASE_REPOSITORY ||
+            env.rawPublicVars.VITE_SYSTEM_RELEASE_REPOSITORY ||
+            ''
+        ),
+      },
       entry: {
         index: './src/main.tsx',
       },
