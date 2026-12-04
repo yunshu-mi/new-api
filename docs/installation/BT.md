@@ -50,6 +50,8 @@
 
 ### 方法二：使用 Docker Compose
 
+如果 GHCR 镜像是私有的，请先在服务器上用拥有 `read:packages` 权限的令牌执行 `docker login ghcr.io`。
+
 1. 在宝塔面板中创建网站目录，如 `/www/wwwroot/new-api`
 2. 创建 `docker-compose.yml` 文件：
 
@@ -57,7 +59,7 @@
 version: '3'
 services:
   new-api:
-    image: calciumion/new-api:latest
+    image: ghcr.io/yunshu-mi/new-api:latest
     container_name: new-api
     restart: always
     ports:
@@ -126,7 +128,7 @@ volumes:
 
 ```bash
 # 拉取最新镜像
-docker pull calciumion/new-api:latest
+docker pull ghcr.io/yunshu-mi/new-api:latest
 
 # 重启容器
 docker-compose down && docker-compose up -d

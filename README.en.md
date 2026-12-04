@@ -176,8 +176,10 @@ docker run --name new-api -d --restart unless-stopped \
   -p 127.0.0.1:3000:3000 \
   -e TZ=Asia/Shanghai \
   -v "$(pwd)/data:/data" \
-  calciumion/new-api:latest
+  ghcr.io/yunshu-mi/new-api:latest
 ```
+
+If the GHCR image is private, sign in with `docker login ghcr.io` using a token with `read:packages` access before running the command.
 
 Open [http://localhost:3000](http://localhost:3000) and complete the setup wizard to create the administrator account. The `data` directory persists the SQLite database across container replacements.
 
