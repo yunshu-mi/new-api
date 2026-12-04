@@ -231,6 +231,55 @@ describe('administrator update entry', () => {
     expect(await screen.findByText('Installing update')).toBeInTheDocument()
   })
 
+  test.each([
+    ['rolled_back', 'Update failed. The previous version was restored.', false],
+    [
+      'manual_intervention',
+      'Automatic recovery failed. Check the host updater logs.',
+      true,
+    ],
+  ])(
+    'shows recovery phase %s and preserves the correct install availability',
+    async (phase, message, disabled) => {
+      vi.stubEnv('VITE_SYSTEM_RELEASE_REPOSITORY', 'yunshu-mi/new-api')
+      const user = userEvent.setup()
+      useAuthStore
+        .getState()
+        .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+      client.setQueryData(STATUS_QUERY_KEY, { version: 'v1.0' })
+      vi.mocked(api.get).mockImplementation(async (path) => ({
+        data: {
+          success: true,
+          data:
+            path === '/api/system-update'
+              ? { phase, version: 'v1.1' }
+              : { version: 'v1.0' },
+        },
+      }))
+      fetchMock.mockResolvedValue(
+        new Response(
+          JSON.stringify({ ...release, tag_name: 'v1.1', prerelease: false })
+        )
+      )
+
+      render(<SystemUpdateAction />, { wrapper: Wrapper })
+      await user.click(
+        await screen.findByRole('button', {
+          name: 'New version available: v1.1',
+        })
+      )
+      expect(await screen.findByText(message)).toBeInTheDocument()
+      const button = await screen.findByRole('button', {
+        name: 'Install update',
+      })
+      if (disabled) {
+        expect(button).toBeDisabled()
+      } else {
+        expect(button).toBeEnabled()
+      }
+    }
+  )
+
   test('shares results with maintenance, opens release details by keyboard and returns focus on Escape', async () => {
     const user = userEvent.setup()
     render(
