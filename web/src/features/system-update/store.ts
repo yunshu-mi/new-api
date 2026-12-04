@@ -24,7 +24,14 @@ import {
   type StateStorage,
 } from 'zustand/middleware'
 
-import { systemReleaseSchema } from './releases'
+import {
+  getSystemReleaseRepository,
+  managedReleaseRepository,
+  systemReleaseSchema,
+} from './releases'
+
+const managedUpdateSource =
+  getSystemReleaseRepository() === managedReleaseRepository
 
 const updateSnapshotSchema = z
   .object({
@@ -78,7 +85,7 @@ export const useSystemUpdateStore = create<SystemUpdateStore>()(
       setSnapshot: (snapshot) => set({ snapshot }),
     }),
     {
-      name: 'system-update:v1',
+      name: managedUpdateSource ? 'system-update:fork:v1' : 'system-update:v1',
       storage: createJSONStorage(() => updateStorage),
       partialize: (state) => ({ snapshot: state.snapshot }),
       merge: (persisted, current) => {
@@ -94,7 +101,9 @@ export const useSystemUpdateStore = create<SystemUpdateStore>()(
   )
 )
 
-const preferencesStorageKey = 'system-update-preferences:v1'
+const preferencesStorageKey = managedUpdateSource
+  ? 'system-update-preferences:fork:v1'
+  : 'system-update-preferences:v1'
 const updatePreferencesSchema = z.object({
   ignoredVersionsByUserId: z.record(
     z.string().regex(/^[1-9]\d*$/),

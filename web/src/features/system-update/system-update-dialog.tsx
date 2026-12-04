@@ -25,8 +25,16 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { formatTimestampToDate } from '@/lib/format'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
-import { getSystemReleaseUrl, parseSystemVersion } from './releases'
+import {
+  getSystemReleaseRepository,
+  getSystemReleaseUrl,
+  managedReleaseRepository,
+  parseSystemVersion,
+} from './releases'
+import { SystemUpdateInstallation } from './system-update-installation'
 import {
   getUpdateErrorMessage,
   type useSystemUpdate,
@@ -48,6 +56,9 @@ type SystemUpdateDialogProps = {
 export function SystemUpdateDialog(props: SystemUpdateDialogProps) {
   const { t } = useTranslation()
   const update = props.update
+  const canInstall =
+    useAuthStore((state) => state.auth.user?.role === ROLE.SUPER_ADMIN) &&
+    getSystemReleaseRepository() === managedReleaseRepository
   const release = update.release
   const snapshot = update.snapshot
   const releaseUrl = release ? getSystemReleaseUrl(release) : null
@@ -172,6 +183,14 @@ export function SystemUpdateDialog(props: SystemUpdateDialogProps) {
             )}
           </AlertDescription>
         </Alert>
+      )}
+      {canInstall && (
+        <SystemUpdateInstallation
+          open={props.open}
+          version={
+            update.hasUpdate && !snapshot?.error ? release?.tag_name : undefined
+          }
+        />
       )}
       {props.open && release && (
         <Suspense fallback={<Skeleton className='h-24 w-full' />}>

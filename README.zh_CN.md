@@ -222,6 +222,47 @@ docker compose up -d
 docker compose logs -f new-api
 ```
 
+### 后台安装正式版本
+
+使用 `yunshu-mi/new-api` 的镜像且由 Linux 上的 Docker Compose 管理单个 `new-api` 服务时，可以在「系统设置 → 系统运维 → 系统维护」安装正式 Release。只有超级管理员完成二次验证后才能发起安装。宿主机更新器在替换应用容器前运行指定的备份程序，并等待新容器报告预期版本。
+
+首次启用时，从包含更新器的正式镜像提取程序。替换下面的版本、Compose 路径和 Compose 项目名，使用现有部署的配置：
+
+```bash
+RELEASE_TAG=vX.Y.Z
+docker run --rm --entrypoint cat "ghcr.io/yunshu-mi/new-api:${RELEASE_TAG}" /new-api-updater > new-api-updater
+sudo install -m 0755 new-api-updater /usr/local/bin/new-api-updater
+sudo new-api-updater -init -compose /opt/new-api/docker-compose.yml -project new-api
+```
+
+把项目现有的数据库及数据备份封装成宿主机上的可执行文件。备份退出非零时，更新器停止安装。使用 systemd 时，将以下内容保存为 `/etc/systemd/system/new-api-updater.service`：
+
+```ini
+[Unit]
+Description=New API Compose updater
+Requires=docker.service
+After=docker.service
+
+[Service]
+ExecStartPre=/usr/bin/install -d -m 0700 /var/lib/new-api-updater/socket
+ExecStartPre=/usr/bin/rm -f /var/lib/new-api-updater/socket/updater.sock
+ExecStart=/usr/local/bin/new-api-updater -compose /opt/new-api/docker-compose.yml -project new-api -backup /usr/local/sbin/backup-new-api
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+执行 `sudo systemctl daemon-reload && sudo systemctl enable --now new-api-updater` 启动更新器。
+
+先把原 Compose 文件的 new-api 镜像指向包含更新器的正式版本，再与生成的覆盖文件一起重建一次应用服务。面板部署需要将同一个覆盖文件加入原 Compose 项目：
+
+```bash
+docker compose -p new-api -f docker-compose.yml -f compose.new-api-updater.yml up -d --no-deps --pull always new-api
+```
+
+后续始终使用这两个 Compose 文件管理部署。安装成功后，覆盖文件固定目标镜像摘要；安装前的覆盖文件保存在 `compose.new-api-updater.yml.previous`。如果新版本启动或健康检查失败，先核对宿主机更新器日志及数据库迁移状态，再按服务器的恢复流程处理。恢复并确认服务正常后，停止更新器，移走 `compose.new-api-updater.yml.state`，再启动更新器以恢复后台更新。
+
 ### 存储与配置
 
 | 组件 | 可选方案 |

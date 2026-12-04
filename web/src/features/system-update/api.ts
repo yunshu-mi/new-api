@@ -16,7 +16,41 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { selectLatestRelease, type SystemRelease } from './releases'
+import { api } from '@/lib/api'
+import { authRequestOptions, authResult } from '@/lib/secure-verification'
+import { requireServerSuccess } from '@/lib/server-error-message'
+
+import {
+  getSystemReleaseRepository,
+  isManagedStableTag,
+  managedReleaseRepository,
+  selectLatestRelease,
+  type SystemRelease,
+} from './releases'
+
+export type InstallationState = { phase: string; version?: string }
+
+export async function fetchInstallationState(signal: AbortSignal) {
+  const response = await api.get<{ success: boolean; data: InstallationState }>(
+    '/api/system-update',
+    { signal, skipErrorHandler: true }
+  )
+  return requireServerSuccess(response.data).data
+}
+
+export function installSystemUpdate(version: string, proof: string) {
+  return authResult<InstallationState>(
+    api.post(
+      '/api/system-update',
+      { version },
+      {
+        ...authRequestOptions,
+        headers: { 'X-Security-Proof': proof },
+        singleUseAuthorization: true,
+      }
+    )
+  )
+}
 
 export type UpdateCheckErrorCode =
   | 'network'
@@ -41,8 +75,11 @@ export async function fetchLatestSystemRelease(
   const timeout = setTimeout(cancel, 10_000)
 
   try {
+    const repository = getSystemReleaseRepository()
+    const managed = repository === managedReleaseRepository
+    const path = managed ? '/latest' : '?per_page=100'
     const response = await fetch(
-      'https://api.github.com/repos/QuantumNous/new-api/releases?per_page=100',
+      `https://api.github.com/repos/${repository}/releases${path}`,
       {
         credentials: 'omit',
         headers: { Accept: 'application/vnd.github+json' },
@@ -52,10 +89,18 @@ export async function fetchLatestSystemRelease(
     if (response.status === 403 || response.status === 429) {
       throw new UpdateCheckError('rate-limit')
     }
+    if (managed && response.status === 404) return null
     if (!response.ok) throw new UpdateCheckError('network')
 
     try {
-      return selectLatestRelease(await response.json())
+      const payload = await response.json()
+      if (!managed) return selectLatestRelease(payload)
+      const release = selectLatestRelease([payload])
+      return release &&
+        !release.prerelease &&
+        isManagedStableTag(release.tag_name)
+        ? release
+        : null
     } catch (error) {
       if (controller.signal.aborted) throw error
       throw new UpdateCheckError('payload')

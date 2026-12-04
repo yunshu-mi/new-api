@@ -102,6 +102,7 @@ afterEach(() => {
   onlineManager.setOnline(true)
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
   vi.restoreAllMocks()
 })
 
@@ -145,6 +146,90 @@ describe('administrator update entry', () => {
       })
     }
   )
+
+  test('checks only the fork stable release and requires verification before sending an install request', async () => {
+    vi.stubEnv('VITE_SYSTEM_RELEASE_REPOSITORY', 'yunshu-mi/new-api')
+    const user = userEvent.setup()
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+    client.setQueryData(STATUS_QUERY_KEY, { version: 'v1.0' })
+    vi.mocked(api.get).mockImplementation(async (path) => {
+      if (path === '/api/system-update') {
+        return { data: { success: true, data: { phase: 'idle' } } }
+      }
+      if (path === '/api/verify/methods') {
+        return {
+          data: {
+            success: true,
+            data: {
+              scope: 'system.update',
+              methods: [{ method: 'password', available: true }],
+              oauth_providers: [],
+              password_encryption_enabled: false,
+            },
+          },
+        }
+      }
+      return { data: { success: true, data: { version: 'v1.0' } } }
+    })
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({ ...release, tag_name: 'v1.1', prerelease: false })
+      )
+    )
+    const post = vi.spyOn(api, 'post').mockImplementation(async (path) => ({
+      data: {
+        success: true,
+        data:
+          path === '/api/verify'
+            ? {
+                proof_token: 'test-proof',
+                expires_at: 1800000000,
+                method: 'password',
+                scope: 'system.update',
+              }
+            : { phase: 'running', version: 'v1.1' },
+      },
+    }))
+
+    render(<SystemUpdateAction />, { wrapper: Wrapper })
+    await user.click(
+      await screen.findByRole('button', { name: 'New version available: v1.1' })
+    )
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'https://api.github.com/repos/yunshu-mi/new-api/releases/latest'
+    )
+    const action = await screen.findByRole('button', { name: 'Install update' })
+    expect(post).not.toHaveBeenCalled()
+    await user.click(action)
+    const verification = await screen.findByRole('dialog', {
+      name: 'Install version v1.1',
+    })
+    await user.type(
+      await within(verification).findByLabelText('Password', {
+        selector: 'input',
+      }),
+      'test-password'
+    )
+    expect(
+      post.mock.calls.some(([path]) => path === '/api/system-update')
+    ).toBe(false)
+    await user.click(
+      within(verification).getByRole('button', { name: 'Verify' })
+    )
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        '/api/system-update',
+        { version: 'v1.1' },
+        expect.objectContaining({
+          headers: { 'X-Security-Proof': 'test-proof' },
+          singleUseAuthorization: true,
+        })
+      )
+    )
+    expect(await screen.findByText('Installing update')).toBeInTheDocument()
+  })
 
   test('shares results with maintenance, opens release details by keyboard and returns focus on Escape', async () => {
     const user = userEvent.setup()
