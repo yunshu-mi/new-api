@@ -218,6 +218,26 @@ it('requires the verification code when email verification is enabled and forwar
   expect(screen.getByLabelText('Username')).toHaveValue('example-user')
 })
 
+it.each([
+  { width: 300, size: 'flexible' },
+  { width: 299, size: 'compact' },
+])(
+  'uses a $size human check in a $width px registration form',
+  async ({ width, size }) => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width)
+    const renderWidget = vi.fn()
+    window.turnstile = { render: renderWidget }
+    renderSignUp({ turnstile_check: true, turnstile_site_key: 'test-site' })
+
+    await waitFor(() =>
+      expect(renderWidget).toHaveBeenCalledWith(
+        expect.any(HTMLElement),
+        expect.objectContaining({ size })
+      )
+    )
+  }
+)
+
 it('keeps registration disabled until both the human check and legal consent are satisfied', async () => {
   let verify: ((token: string) => void) | undefined
   window.turnstile = {

@@ -193,25 +193,32 @@ html:not(.dark) body[data-theme-preset='default'] .console-layout {
   width: auto;
 }
 
+/* Composed triggers can set their own data-slot on a sidebar button. */
+:is(.console-layout, [data-slot='sidebar'][data-mobile='true'])
+  :is([data-sidebar='menu-button'], [data-sidebar='menu-sub-button']) {
+  border: 1px solid transparent;
+}
+
 :is(.console-layout, [data-slot='sidebar'][data-mobile='true'])
   :is(
-    [data-slot='sidebar-menu-button'],
-    [data-slot='sidebar-menu-sub-button']
+    [data-sidebar='menu-button'],
+    [data-sidebar='menu-sub-button'],
+    .console-sidebar-toggle
   ) {
-  border: 1px solid transparent;
   border-radius: calc(var(--radius) * 1.6);
 }
 
 :is(.console-layout, [data-slot='sidebar'][data-mobile='true'])
   :not([data-collapsible='icon'])
-  > [data-slot='sidebar-menu-button'][data-size='default'] {
+  > [data-sidebar='menu-button'][data-size='default'] {
   height: 2.5rem;
 }
 
 :is(.console-layout, [data-slot='sidebar'][data-mobile='true'])
   :is(
-    [data-slot='sidebar-menu-button'],
-    [data-slot='sidebar-menu-sub-button']
+    [data-sidebar='menu-button'],
+    [data-sidebar='menu-sub-button'],
+    .console-sidebar-toggle
   ):hover:not([data-active]) {
   background-color: color-mix(
     in oklab,
@@ -223,8 +230,8 @@ html:not(.dark) body[data-theme-preset='default'] .console-layout {
 
 :is(.console-layout, [data-slot='sidebar'][data-mobile='true'])
   :is(
-    [data-slot='sidebar-menu-button'],
-    [data-slot='sidebar-menu-sub-button']
+    [data-sidebar='menu-button'],
+    [data-sidebar='menu-sub-button']
   )[data-active] {
   border-color: var(--border);
 }

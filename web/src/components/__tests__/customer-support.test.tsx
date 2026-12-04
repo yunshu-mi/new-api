@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { readFileSync } from 'node:fs'
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
@@ -65,7 +67,7 @@ async function renderSupportNavigation(sidebarModules?: string) {
   const routeTree = createRootRoute({
     component: () => (
       <LayoutProvider>
-        <SidebarProvider>
+        <SidebarProvider className='console-layout'>
           <header>
             <SidebarTrigger />
             <CustomerSupport />
@@ -133,6 +135,42 @@ describe('customer support', () => {
     ).toHaveTextContent('Support team')
     await user.keyboard('{Escape}')
     expect(trigger).toHaveFocus()
+    client.clear()
+  })
+
+  it('matches the Wallet row size, corners, and colors when hovered', async () => {
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 2, username: 'user', role: ROLE.USER })
+    const stylesheet = new CSSStyleSheet()
+    stylesheet.replaceSync(readFileSync('src/styles/theme.css', 'utf8'))
+    const client = await renderSupportNavigation()
+    const wallet = await screen.findByRole('link', { name: 'Wallet' })
+    const support = screen.getByRole('button', { name: 'Contact support' })
+    const user = userEvent.setup()
+
+    await user.hover(wallet)
+    const walletRules = [...stylesheet.cssRules].filter(
+      (rule): rule is CSSStyleRule =>
+        rule instanceof CSSStyleRule && wallet.matches(rule.selectorText)
+    )
+    await user.hover(support)
+
+    for (const property of [
+      'height',
+      'border-radius',
+      'background-color',
+      'color',
+    ]) {
+      const rules = walletRules.filter((rule) =>
+        rule.style.getPropertyValue(property)
+      )
+      expect(rules.length, property).toBeGreaterThan(0)
+      expect(
+        rules.every((rule) => support.matches(rule.selectorText)),
+        property
+      ).toBe(true)
+    }
     client.clear()
   })
 
