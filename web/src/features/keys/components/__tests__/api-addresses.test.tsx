@@ -218,13 +218,13 @@ it.each([
       name: `Copy API URL: ${url}`,
     })
     await user.tab()
-    expect(copy).toHaveFocus()
-    await user.keyboard('{Enter}')
-    expect(writeText).toHaveBeenCalledWith(url)
-    await user.tab()
     expect(
       within(list).getByRole('button', { name: `External Speed Test: ${url}` })
     ).toHaveFocus()
+    await user.tab()
+    expect(copy).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(writeText).toHaveBeenCalledWith(url)
   }
 )
 
