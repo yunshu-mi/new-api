@@ -36,7 +36,6 @@ import type { ReactNode } from 'react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-import { UpdateCheckerSection } from '@/features/system-settings/maintenance/update-checker-section'
 import { api } from '@/lib/api'
 import { createAppQueryClient } from '@/lib/query-client'
 import { ROLE } from '@/lib/roles'
@@ -45,6 +44,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { useSystemUpdatePreferencesStore, useSystemUpdateStore } from '../store'
 import { SystemUpdateAction } from '../system-update-action'
+import { SystemUpdatePanel } from '../system-update-panel'
 import { SYSTEM_UPDATE_INTERVAL, useSystemUpdate } from '../use-system-update'
 
 const release = {
@@ -280,15 +280,12 @@ describe('administrator update entry', () => {
     }
   )
 
-  test('shares results with maintenance, opens release details by keyboard and returns focus on Escape', async () => {
+  test('shares results between update entries, opens release details by keyboard and returns focus on Escape', async () => {
     const user = userEvent.setup()
     render(
       <>
         <SystemUpdateAction presentation='version' />
-        <UpdateCheckerSection
-          currentVersion='v1.0.0-rc.35'
-          startTime={1_700_000_000}
-        />
+        <SystemUpdateAction compact={false} />
       </>,
       { wrapper: Wrapper }
     )
@@ -940,5 +937,176 @@ describe('update cache and scheduling', () => {
     await waitFor(() => expect(hook.result.current.snapshot?.error).toBe(error))
     expect(hook.result.current.hasUpdate).toBe(false)
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('system updates panel', () => {
+  const direct = { github: 'direct', registry: 'direct' }
+  const mirror = { github: 'proxy', registry: 'mirror' }
+  const backupId = 'backup-20261204T150405Z-123'
+
+  test('shows the panel and disables actions without the host updater', async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      data: { success: true, data: { phase: 'disabled' } },
+    })
+    render(<SystemUpdatePanel version='v1.0' />, { wrapper: Wrapper })
+
+    expect(
+      await screen.findByText('Host updater is unavailable')
+    ).toBeInTheDocument()
+    for (const name of [
+      'Check for updates',
+      'Test connectivity',
+      'Install update',
+      'Roll back',
+    ]) {
+      expect(screen.getByRole('button', { name })).toBeDisabled()
+    }
+  })
+
+  test('tests draft sources, saves them and gates install on preflight', async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      data: { success: true, data: { phase: 'idle', sources: direct } },
+    })
+    const user = userEvent.setup()
+    const put = vi.spyOn(api, 'put').mockResolvedValue({
+      data: { success: true, data: { phase: 'idle', sources: mirror } },
+    })
+    const post = vi.spyOn(api, 'post').mockImplementation(async () => ({
+      data: {
+        success: true,
+        data: {
+          preflight: {
+            current: 'v1.0',
+            latest: 'v1.1',
+            can_install: put.mock.calls.length !== 0,
+            sources: mirror,
+            checks: [{ name: 'image', passed: put.mock.calls.length !== 0 }],
+          },
+        },
+      },
+    }))
+    render(<SystemUpdatePanel version='v1.0' />, { wrapper: Wrapper })
+
+    const testSources = screen.getByRole('button', {
+      name: 'Test connectivity',
+    })
+    const install = screen.getByRole('button', { name: 'Install update' })
+    const check = screen.getByRole('button', { name: 'Check for updates' })
+    await waitFor(() => expect(testSources).toBeEnabled())
+    await user.click(screen.getByRole('radio', { name: /Mirror acceleration/ }))
+    expect(check).toBeDisabled()
+    await user.click(testSources)
+    expect(await screen.findByText('v1.1')).toBeInTheDocument()
+    expect(install).toBeDisabled()
+    expect(post).toHaveBeenCalledWith(
+      '/api/system-update/check',
+      mirror,
+      expect.anything()
+    )
+    expect(put).not.toHaveBeenCalled()
+
+    await user.click(
+      screen.getByRole('button', { name: 'Save update sources' })
+    )
+    expect(put).toHaveBeenCalledWith(
+      '/api/system-update/source',
+      mirror,
+      expect.anything()
+    )
+    await waitFor(() => expect(check).toBeEnabled())
+    expect(install).toBeDisabled()
+    await user.click(check)
+    await waitFor(() => expect(install).toBeEnabled())
+    expect(
+      post.mock.calls.every(([path]) => path === '/api/system-update/check')
+    ).toBe(true)
+  })
+
+  test('verifies the selected backup before requesting rollback and reports progress', async () => {
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockImplementation(async (path) => ({
+      data: {
+        success: true,
+        data:
+          path === '/api/verify/methods'
+            ? {
+                scope: 'system.rollback',
+                methods: [{ method: 'password', available: true }],
+                oauth_providers: [],
+                password_encryption_enabled: false,
+              }
+            : {
+                phase: 'idle',
+                sources: direct,
+                backups: [
+                  { id: backupId, version: 'v1.0', created_at: 1_700_000_000 },
+                ],
+              },
+      },
+    }))
+    const post = vi.spyOn(api, 'post').mockImplementation(async (path) => ({
+      data: {
+        success: true,
+        data:
+          path === '/api/verify'
+            ? {
+                proof_token: 'test-rollback-proof',
+                expires_at: 1800000000,
+                method: 'password',
+                scope: 'system.rollback',
+              }
+            : {
+                phase: 'running',
+                version: 'v1.0',
+                operation: 'rollback',
+                events: [{ at: 1_700_000_000, stage: 'queued', sequence: 1 }],
+              },
+      },
+    }))
+    render(<SystemUpdatePanel version='v1.1' />, { wrapper: Wrapper })
+    await user.click(
+      await screen.findByRole('button', { name: 'Roll back to v1.0' })
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Roll back to v1.0',
+    })
+    expect(
+      within(dialog).getByText(/Later writes can be lost/)
+    ).toBeInTheDocument()
+    expect(post).not.toHaveBeenCalled()
+    await user.type(
+      await within(dialog).findByLabelText('Password', { selector: 'input' }),
+      'test-password'
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Verify' }))
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        '/api/verify',
+        expect.objectContaining({
+          scope: 'system.rollback',
+          context: { backup_id: backupId },
+        }),
+        expect.anything()
+      )
+    )
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        '/api/system-update/rollback',
+        { backup_id: backupId },
+        expect.objectContaining({
+          headers: { 'X-Security-Proof': 'test-rollback-proof' },
+          singleUseAuthorization: true,
+        })
+      )
+    )
+    expect(
+      await within(await screen.findByRole('log')).findByText(
+        'Operation queued'
+      )
+    ).toBeInTheDocument()
   })
 })

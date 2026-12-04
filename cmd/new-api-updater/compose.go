@@ -18,19 +18,23 @@ import (
 const overlayHeader = "# Managed by new-api-updater.\nservices:\n  new-api:\n"
 
 var (
-	digestReference = regexp.MustCompile(`^` + regexp.QuoteMeta(systemupdate.Image) + `@sha256:[0-9a-f]{64}$`)
+	digestReference = regexp.MustCompile(`^` + "(?:" + regexp.QuoteMeta(systemupdate.Image) + "|" + regexp.QuoteMeta(systemupdate.MirrorImage) + `)@sha256:[0-9a-f]{64}$`)
 	imageID         = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
 type composeDeployment struct {
-	base         string
-	overlay      string
-	project      string
-	snapshotRoot string
-	snapshot     func(context.Context, string, string) error
-	docker       func(context.Context, ...string) ([]byte, error)
-	published    func(context.Context, string) bool
-	ready        func(context.Context, string) bool
+	base            string
+	overlay         string
+	project         string
+	snapshotRoot    string
+	snapshot        func(context.Context, string, string) error
+	docker          func(context.Context, ...string) ([]byte, error)
+	published       func(context.Context, string) bool
+	ready           func(context.Context, string) bool
+	backupAvailable func() bool
+	resolveDigest   func(context.Context, string) (string, error)
+	sources         systemupdate.Sources
+	stage           func(string)
 }
 
 func overlayContent(image string) string {
@@ -129,42 +133,71 @@ func (d composeDeployment) imageDigest(ctx context.Context, image string) string
 	return ""
 }
 
-func (d composeDeployment) upgrade(ctx context.Context, target string) string {
-	if !d.published(ctx, target) {
-		return "release_unavailable"
+func (d composeDeployment) record(stage string) {
+	if d.stage != nil {
+		d.stage(stage)
 	}
+}
+
+func (d composeDeployment) runningDeployment(ctx context.Context) (string, string) {
 	ids, err := d.compose(ctx, "ps", "-q", "--status", "running", "new-api")
 	active := strings.Fields(string(ids))
+	if err != nil || len(active) != 1 {
+		return "", ""
+	}
 	current := d.version(ctx)
-	if err != nil || len(active) != 1 || !systemupdate.IsNewer(target, current) || d.verifyOverlay() != nil {
-		return "invalid_deployment"
+	if !systemupdate.ValidVersion(current) {
+		return "", ""
 	}
 	oldID, err := d.docker(ctx, "container", "inspect", "--format", "{{.Image}}", active[0])
 	currentID := strings.TrimSpace(string(oldID))
 	if err != nil || !imageID.MatchString(currentID) {
-		return "invalid_deployment"
+		return "", ""
 	}
-	oldImage := d.imageDigest(ctx, currentID)
-	if oldImage == "" {
-		return "invalid_deployment"
-	}
+	return current, d.imageDigest(ctx, currentID)
+}
 
-	versionImage := systemupdate.Image + ":" + target
-	if _, err := d.docker(ctx, "image", "pull", versionImage); err != nil {
-		return "image_unavailable"
+func (d composeDeployment) pullRelease(ctx context.Context, target string) string {
+	ref := systemupdate.Image + ":" + target
+	if d.sources.Registry == "mirror" {
+		digest, err := d.resolveDigest(ctx, target)
+		if err != nil {
+			return ""
+		}
+		ref = systemupdate.MirrorImage + "@" + digest
 	}
-	nextImage := d.imageDigest(ctx, versionImage)
+	if _, err := d.docker(ctx, "image", "pull", ref); err != nil {
+		return ""
+	}
+	if d.sources.Registry == "mirror" {
+		// A reference by digest is already checked by the Docker engine.
+		return ref
+	}
+	return d.imageDigest(ctx, ref)
+}
+
+func (d composeDeployment) upgrade(ctx context.Context, target string) string {
+	d.record("checking")
+	if !d.published(ctx, target) {
+		return "release_unavailable"
+	}
+	current, oldImage := d.runningDeployment(ctx)
+	if oldImage == "" || !systemupdate.IsNewer(target, current) || d.verifyOverlay() != nil {
+		return "invalid_deployment"
+	}
+	if d.backupAvailable != nil && !d.backupAvailable() {
+		return "backup_failed"
+	}
+	d.record("pulling")
+	nextImage := d.pullRelease(ctx, target)
 	if nextImage == "" {
 		return "image_unavailable"
 	}
-
-	if err := os.MkdirAll(d.snapshotRoot, 0700); err != nil {
-		return "configuration_failed"
-	}
-	dir, err := os.MkdirTemp(d.snapshotRoot, "backup-"+time.Now().UTC().Format("20060102T150405Z")+"-")
+	dir, err := d.newBackupDir()
 	if err != nil {
 		return "configuration_failed"
 	}
+
 	candidate := filepath.Join(dir, "target.yml")
 	if err := writeAtomic(candidate, []byte(overlayContent(nextImage))); err != nil {
 		return "configuration_failed"
@@ -178,16 +211,19 @@ func (d composeDeployment) upgrade(ctx context.Context, target string) string {
 		return "configuration_failed"
 	}
 
+	d.record("stopping")
 	log.Print("Stopping new-api for the pre-update snapshot")
 	if _, err := d.compose(ctx, "stop", "--timeout", "60", "new-api"); err != nil {
 		return d.resumeOld(ctx, current, "stop_failed")
 	}
+	d.record("backing_up")
 	snapshot := filepath.Join(dir, "snapshot")
 	checksum, err := d.createSnapshot(ctx, snapshot)
-	if err != nil {
+	if err != nil || saveBackupRecord(dir, current, oldImage, checksum) != nil {
 		return d.resumeOld(ctx, current, "backup_failed")
 	}
 
+	d.record("migrating")
 	log.Print("Snapshot verified; running target database migrations")
 	migration := "new-api-migration-" + filepath.Base(dir)
 	if _, err := d.composeWithOverlay(ctx, candidate, "run", "-T", "--rm", "--no-deps",
@@ -197,6 +233,7 @@ func (d composeDeployment) upgrade(ctx context.Context, target string) string {
 	if err := writeAtomic(d.overlay, []byte(overlayContent(nextImage))); err != nil {
 		return d.rollback(ctx, "switching image configuration", migration, current, oldOverlay, snapshot, checksum)
 	}
+	d.record("starting")
 	log.Printf("Starting new-api %s and verifying its readiness", target)
 	if !d.startAndCheck(ctx, target) {
 		return d.rollback(ctx, "starting or verifying the target version", migration, current, oldOverlay, snapshot, checksum)
@@ -206,7 +243,12 @@ func (d composeDeployment) upgrade(ctx context.Context, target string) string {
 
 func (d composeDeployment) startAndCheck(ctx context.Context, version string) bool {
 	_, err := d.compose(ctx, "up", "-d", "--no-deps", "--no-build", "--pull", "never", "new-api")
-	return err == nil && d.ready(ctx, version)
+	return err == nil && d.checkReadiness(ctx, version)
+}
+
+func (d composeDeployment) checkReadiness(ctx context.Context, version string) bool {
+	d.record("health_check")
+	return d.ready(ctx, version)
 }
 
 // Before migration, the stopped container still has the original database.
@@ -224,16 +266,19 @@ func (d composeDeployment) rollback(ctx context.Context, cause, migration, versi
 	log.Printf("Update failed during %s; attempting to restore new-api %s", cause, version)
 	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
 	defer cancel()
-	// A timed-out Compose command can leave the migration container running.
-	output, err := d.docker(recovery, "container", "ls", "-q", "--filter", "name=^/"+migration+"$")
-	if err != nil {
-		log.Print("Recovery stopped: could not check the migration container")
-		return "manual_intervention"
-	}
-	for _, id := range strings.Fields(string(output)) {
-		if _, err := d.docker(recovery, "container", "stop", "--time", "30", id); err != nil {
-			log.Print("Recovery stopped: could not stop the migration container")
+	d.record("restoring")
+	if migration != "" {
+		// A timed-out Compose command can leave the migration container running.
+		output, err := d.docker(recovery, "container", "ls", "-q", "--filter", "name=^/"+migration+"$")
+		if err != nil {
+			log.Print("Recovery stopped: could not check the migration container")
 			return "manual_intervention"
+		}
+		for _, id := range strings.Fields(string(output)) {
+			if _, err := d.docker(recovery, "container", "stop", "--time", "30", id); err != nil {
+				log.Print("Recovery stopped: could not stop the migration container")
+				return "manual_intervention"
+			}
 		}
 	}
 	if _, err := d.compose(recovery, "stop", "--timeout", "60", "new-api"); err != nil {

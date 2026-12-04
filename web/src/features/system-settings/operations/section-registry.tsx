@@ -142,7 +142,7 @@ const OPERATIONS_SECTIONS = [
   },
   {
     id: 'update-checker',
-    titleKey: 'System maintenance',
+    titleKey: 'System updates',
     build: (
       _settings: OperationsSettings,
       currentVersion?: string | null,

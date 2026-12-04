@@ -28,7 +28,15 @@ import {
   type SystemRelease,
 } from './releases'
 
-export type InstallationState = { phase: string; version?: string }
+export type InstallationState = {
+  phase: string
+  version?: string
+  operation?: string
+  sources?: UpdateSources
+  events?: { stage: string; at: number; sequence: number }[]
+  backups?: UpdateBackup[]
+  preflight?: UpdatePreflight
+}
 
 export async function fetchInstallationState(signal: AbortSignal) {
   const response = await api.get<{ success: boolean; data: InstallationState }>(
@@ -43,6 +51,70 @@ export function installSystemUpdate(version: string, proof: string) {
     api.post(
       '/api/system-update',
       { version },
+      {
+        ...authRequestOptions,
+        headers: { 'X-Security-Proof': proof },
+        singleUseAuthorization: true,
+      }
+    )
+  )
+}
+
+export type UpdateSources = {
+  github: 'direct' | 'proxy'
+  registry: 'direct' | 'mirror'
+}
+
+export const officialUpdateSources: UpdateSources = {
+  github: 'direct',
+  registry: 'direct',
+}
+
+export type UpdatePreflight = {
+  sources: UpdateSources
+  current?: string
+  latest?: string
+  published_at?: string
+  checks: { name: string; passed: boolean }[]
+  can_install: boolean
+}
+
+export type UpdateBackup = { id: string; version: string; created_at: number }
+
+export function sameUpdateSources(a: UpdateSources, b: UpdateSources) {
+  return a.github === b.github && a.registry === b.registry
+}
+
+export async function fetchUpdatePanel(signal: AbortSignal) {
+  const response = await api.get<{ success: boolean; data: InstallationState }>(
+    '/api/system-update/panel',
+    { signal, skipErrorHandler: true }
+  )
+  const state = requireServerSuccess(response.data).data
+  if (state.phase === 'unavailable') {
+    throw new Error('Host updater is unavailable')
+  }
+  return state
+}
+
+export async function checkUpdateSources(sources: UpdateSources) {
+  const result = await authResult<InstallationState>(
+    api.post('/api/system-update/check', sources, authRequestOptions)
+  )
+  return result.preflight ?? null
+}
+
+export function saveUpdateSources(sources: UpdateSources) {
+  return authResult<InstallationState>(
+    api.put('/api/system-update/source', sources, authRequestOptions)
+  )
+}
+
+export function rollbackSystemUpdate(backupId: string, proof: string) {
+  return authResult<InstallationState>(
+    api.post(
+      '/api/system-update/rollback',
+      { backup_id: backupId },
       {
         ...authRequestOptions,
         headers: { 'X-Security-Proof': proof },

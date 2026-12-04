@@ -17,6 +17,7 @@ import (
 const (
 	Repository          = "yunshu-mi/new-api"
 	Image               = "ghcr.io/" + Repository
+	MirrorImage         = "ghcr.nju.edu.cn/" + Repository
 	SocketEnv           = "NEW_API_UPDATER_SOCKET"
 	SocketDirectory     = "/run/new-api-updater"
 	SocketPath          = SocketDirectory + "/updater.sock"
@@ -30,9 +31,73 @@ type Target struct {
 	Version string `json:"version"`
 }
 
+type Sources struct {
+	GitHub   string `json:"github"`
+	Registry string `json:"registry"`
+}
+
+func DefaultSources() Sources {
+	return Sources{GitHub: "direct", Registry: "direct"}
+}
+
+func (s Sources) Valid() bool {
+	return (s.GitHub == "direct" || s.GitHub == "proxy") &&
+		(s.Registry == "direct" || s.Registry == "mirror")
+}
+
+type BackupTarget struct {
+	BackupID string `json:"backup_id"`
+}
+
+var backupID = regexp.MustCompile(`^backup-[0-9]{8}T[0-9]{6}Z-[0-9]{1,10}$`)
+
+func ValidBackupID(id string) bool {
+	return backupID.MatchString(id)
+}
+
+type Backup struct {
+	ID        string `json:"id"`
+	Version   string `json:"version"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+type Event struct {
+	Stage    string `json:"stage"`
+	At       int64  `json:"at"`
+	Sequence int    `json:"sequence"`
+}
+
+type Check struct {
+	Name   string `json:"name"`
+	Passed bool   `json:"passed"`
+}
+
+type Preflight struct {
+	Sources     Sources `json:"sources"`
+	Current     string  `json:"current,omitempty"`
+	Latest      string  `json:"latest,omitempty"`
+	PublishedAt string  `json:"published_at,omitempty"`
+	Checks      []Check `json:"checks"`
+	CanInstall  bool    `json:"can_install"`
+}
+
 type State struct {
-	Phase   string `json:"phase"`
-	Version string `json:"version,omitempty"`
+	Phase     string     `json:"phase"`
+	Version   string     `json:"version,omitempty"`
+	Operation string     `json:"operation,omitempty"`
+	Sources   *Sources   `json:"sources,omitempty"`
+	Events    []Event    `json:"events,omitempty"`
+	Backups   []Backup   `json:"backups,omitempty"`
+	Preflight *Preflight `json:"preflight,omitempty"`
+}
+
+func RequiresRecovery(phase string) bool {
+	switch phase {
+	case "startup_failed", "health_failed", "interrupted", "manual_intervention":
+		return true
+	default:
+		return false
+	}
 }
 
 func ValidVersion(version string) bool {
@@ -62,7 +127,7 @@ func IsNewer(target, current string) bool {
 }
 
 // Request sends one operation to the local update agent. The agent has no TCP listener.
-func Request(ctx context.Context, socket, method, path string, target *Target) (State, int, error) {
+func Request(ctx context.Context, socket, method, path string, target any) (State, int, error) {
 	var body io.Reader
 	if target != nil {
 		payload, err := common.Marshal(target)
@@ -84,9 +149,13 @@ func Request(ctx context.Context, socket, method, path string, target *Target) (
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 		},
 	}
+	timeout := 3 * time.Second
+	if path == "/check" {
+		timeout = 24 * time.Second
+	}
 	client := &http.Client{
 		Transport:     transport,
-		Timeout:       3 * time.Second,
+		Timeout:       timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	response, err := client.Do(req)
@@ -98,7 +167,7 @@ func Request(ctx context.Context, socket, method, path string, target *Target) (
 		return State{}, response.StatusCode, nil
 	}
 	var state State
-	if err := common.DecodeJson(io.LimitReader(response.Body, 4096), &state); err != nil {
+	if err := common.DecodeJson(io.LimitReader(response.Body, 32<<10), &state); err != nil {
 		return State{}, 0, fmt.Errorf("invalid updater response: %w", err)
 	}
 	return state, response.StatusCode, nil
