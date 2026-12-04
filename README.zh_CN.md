@@ -172,8 +172,10 @@ docker run --name new-api -d --restart unless-stopped \
   -p 127.0.0.1:3000:3000 \
   -e TZ=Asia/Shanghai \
   -v "$(pwd)/data:/data" \
-  calciumion/new-api:latest
+  ghcr.io/yunshu-mi/new-api:latest
 ```
+
+如果 GHCR 镜像是私有的，请先用拥有 `read:packages` 权限的令牌执行 `docker login ghcr.io`。
 
 打开 [http://localhost:3000](http://localhost:3000)，按初始化向导创建管理员账号。SQLite 数据库存放在挂载的 `data` 目录中，更换容器后仍会保留。
 
