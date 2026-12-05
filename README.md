@@ -222,6 +222,8 @@ docker compose up -d
 docker compose logs -f new-api
 ```
 
+For the `yunshu-mi/new-api` image, use `sudo bash deploy/install-compose.sh docker-compose.yml` for a first deployment on a Linux systemd host. The installer sets up the host updater, backup program, and Socket mount before starting Compose. See [deployment requirements and supported backup layouts](README.zh_CN.md#docker-compose).
+
 ### Storage and configuration
 
 | Component | Options |
