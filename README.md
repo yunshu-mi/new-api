@@ -208,21 +208,25 @@ curl --fail-with-body http://localhost:3000/v1/responses \
 
 ### Docker Compose
 
-The repository's [Compose configuration](./docker-compose.yml) starts **New API + PostgreSQL + Redis** by default. It also contains examples for MySQL and a separate ClickHouse log database.
+The repository's [Compose configuration](./docker-compose.yml) starts **New API + PostgreSQL 17 + Redis** by default. It also contains examples for MySQL and a separate ClickHouse log database. Existing PostgreSQL 15 volumes need a major-version migration before use with PostgreSQL 17.
 
 ```bash
 git clone https://github.com/QuantumNous/new-api.git
 cd new-api
 ```
 
-Before starting, edit `docker-compose.yml`: replace the database and Redis example passwords in both the services and connection strings, and set a persistent random `SESSION_SECRET` (generate one with `openssl rand -hex 32`). For an HTTPS console, configure `SESSION_COOKIE_SECURE=true` and `SESSION_COOKIE_TRUSTED_URL` with its exact public HTTPS origin.
+Before the first production deployment, generate separate random values for the database password, Redis password, and `SESSION_SECRET`. For example, run `openssl rand -hex 32` once for each value. Save them in the project’s `.env` on the server, set its permissions with `chmod 600 .env`, and reuse the same credentials across restarts.
+
+In `docker-compose.yml`, replace the example passwords with variable references. Use the same database password variable in the database service and `SQL_DSN`, and the same Redis password variable in the Redis command and `REDIS_CONN_STRING`. Git ignores `.env`. Keep real passwords and secrets out of tracked files.
+
+For an HTTPS console, configure `SESSION_COOKIE_SECURE=true` and `SESSION_COOKIE_TRUSTED_URL` with its exact public HTTPS origin.
 
 ```bash
 docker compose up -d
 docker compose logs -f new-api
 ```
 
-For the `yunshu-mi/new-api` image, use `sudo bash deploy/install-compose.sh docker-compose.yml` for a first deployment on a Linux systemd host. The installer sets up the host updater, backup program, and Socket mount before starting Compose. See [deployment requirements and supported backup layouts](README.zh_CN.md#docker-compose).
+For the `yunshu-mi/new-api` image, use `sudo bash deploy/install-compose.sh docker-compose.yml` for a first deployment on a Linux systemd host. Set `SQL_DSN` to a PostgreSQL or MySQL connection string. The installer sets up the host updater, backup program, and Socket mount before starting Compose. See [deployment requirements and supported backup layouts](README.zh_CN.md#docker-compose).
 
 ### Storage and configuration
 
