@@ -29,7 +29,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { TitledCard } from '@/components/ui/titled-card'
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
 import { formatTimestamp } from '@/lib/format'
@@ -39,18 +39,21 @@ import { STATUS_QUERY_KEY } from '@/lib/status-query'
 import {
   checkUpdateSources,
   fetchUpdatePanel,
+  fetchLatestSystemRelease,
   officialUpdateSources,
   saveUpdateSources,
   sameUpdateSources,
+  UpdateCheckError,
   type UpdatePreflight,
   type UpdateSources,
 } from './api'
-import { managedReleaseRepository } from './releases'
+import { compareSystemVersions, managedReleaseRepository } from './releases'
 import {
   SystemUpdateBackups,
   SystemUpdateProgress,
 } from './system-update-history'
 import { SystemUpdateSources } from './system-update-sources'
+import { getUpdateErrorMessage } from './use-system-update'
 import { useSystemUpdateOperation } from './use-system-update-operation'
 
 const panelKey = ['system-update-panel'] as const
@@ -90,10 +93,22 @@ export function SystemUpdatePanel(props: {
     retry: false,
     meta: { errorToast: false },
   })
+  const publicRelease = useQuery({
+    queryKey: [
+      'system-update-panel',
+      'public-release',
+      managedReleaseRepository,
+    ],
+    queryFn: ({ signal }) =>
+      fetchLatestSystemRelease(signal, managedReleaseRepository),
+    enabled: false,
+    retry: false,
+    meta: { errorToast: false },
+  })
   const refresh = () => void client.invalidateQueries({ queryKey: panelKey })
   const state = panel.data
   const phase = state?.phase
-  const connected = Boolean(state?.sources)
+  const connected = Boolean(state?.sources) && !panel.isError
   const saved = state?.sources ?? officialUpdateSources
   const selected = draft ?? saved
   const dirty = !sameUpdateSources(selected, saved)
@@ -146,9 +161,16 @@ export function SystemUpdatePanel(props: {
   const busy =
     running ||
     checkMutation.isPending ||
+    publicRelease.isFetching ||
     saveMutation.isPending ||
     operation.isPending
-  const available = checkedSources?.latest
+  const latest = connected
+    ? checkedSources?.latest
+    : publicRelease.data?.tag_name
+  const publishedAt = connected
+    ? checkedSources?.published_at
+    : publicRelease.data?.published_at
+  const comparison = compareSystemVersions(current, latest)
   const mayInstall =
     connected &&
     !busy &&
@@ -156,11 +178,16 @@ export function SystemUpdatePanel(props: {
     !dirty &&
     currentMatches &&
     checkedSources?.can_install &&
-    available
-  const versionStatus = checkedSources?.latest ? t('Checked') : t('Not checked')
-  const date = checkedSources?.published_at
-    ? Date.parse(checkedSources.published_at)
-    : Number.NaN
+    checkedSources.latest
+  let versionStatus = t('Not checked')
+  if (comparison === -1) {
+    versionStatus = t('Update available')
+  } else if (comparison === 0) {
+    versionStatus = t('Up to date')
+  } else if (latest) {
+    versionStatus = t('Checked')
+  }
+  const date = publishedAt ? Date.parse(publishedAt) : Number.NaN
   const unavailable = !running && (panel.isError || (state && !connected))
 
   return (
@@ -174,11 +201,17 @@ export function SystemUpdatePanel(props: {
         <Button
           variant='outline'
           size='sm'
-          disabled={!connected || busy || dirty}
-          onClick={() => checkMutation.mutate(saved)}
+          disabled={panel.isPending || busy || (connected && dirty)}
+          onClick={() => {
+            if (connected) {
+              checkMutation.mutate(saved)
+            } else {
+              void publicRelease.refetch({ cancelRefetch: false })
+            }
+          }}
         >
           <RefreshCw data-icon='inline-start' aria-hidden='true' />
-          {checkMutation.isPending
+          {checkMutation.isPending || publicRelease.isFetching
             ? t('Checking updates...')
             : t('Check for updates')}
         </Button>
@@ -191,7 +224,14 @@ export function SystemUpdatePanel(props: {
           <AlertDescription>
             {t(
               'Install the host updater and mount its Unix socket in the application container.'
-            )}
+            )}{' '}
+            <a
+              href={`https://github.com/${managedReleaseRepository}/blob/HEAD/README.zh_CN.md#后台安装正式版本`}
+              target='_blank'
+              rel='noreferrer'
+            >
+              {t('Setup guide')}
+            </a>
           </AlertDescription>
         </Alert>
       )}
@@ -219,13 +259,7 @@ export function SystemUpdatePanel(props: {
         <TitledCard
           title={t('Available versions')}
           icon={<ArrowUpCircle className='size-4' aria-hidden='true' />}
-          action={
-            <Badge variant='outline'>
-              {checkedSources?.can_install
-                ? t('Update available')
-                : versionStatus}
-            </Badge>
-          }
+          action={<Badge variant='outline'>{versionStatus}</Badge>}
           disableHoverEffect
         >
           <dl className='grid gap-4 sm:grid-cols-2'>
@@ -242,7 +276,7 @@ export function SystemUpdatePanel(props: {
                 {t('Latest version')}
               </dt>
               <dd className='mt-1 text-xl font-semibold break-all'>
-                {available || t('Not checked')}
+                {latest || t('Not checked')}
               </dd>
             </div>
           </dl>
@@ -273,29 +307,38 @@ export function SystemUpdatePanel(props: {
               </a>
             </dd>
           </dl>
+          {!connected && publicRelease.isError && (
+            <p className='text-destructive mt-4 text-sm' role='alert'>
+              {getUpdateErrorMessage(
+                publicRelease.error instanceof UpdateCheckError
+                  ? publicRelease.error.code
+                  : 'network',
+                t
+              )}
+            </p>
+          )}
+          {!connected && publicRelease.isSuccess && !publicRelease.data && (
+            <p className='text-muted-foreground mt-4 text-sm' role='status'>
+              {t('No newer version available.')}
+            </p>
+          )}
           <div className='border-border mt-4 flex flex-wrap justify-end gap-2 border-t pt-4'>
-            {available && (
-              <Button
-                variant='outline'
-                size='sm'
-                nativeButton={false}
-                render={
-                  <a
-                    href={`https://github.com/${managedReleaseRepository}/releases/tag/${encodeURIComponent(available)}`}
-                    target='_blank'
-                    rel='noreferrer'
-                  />
-                }
+            {latest && (
+              <a
+                className={buttonVariants({ variant: 'outline', size: 'sm' })}
+                href={`https://github.com/${managedReleaseRepository}/releases/tag/${encodeURIComponent(latest)}`}
+                target='_blank'
+                rel='noreferrer'
               >
                 {t('Go to GitHub')}
-              </Button>
+              </a>
             )}
             <Button
               size='sm'
               disabled={!mayInstall}
               onClick={() => {
-                if (available) {
-                  operation.mutate({ kind: 'install', version: available })
+                if (mayInstall) {
+                  operation.mutate({ kind: 'install', version: mayInstall })
                 }
               }}
             >

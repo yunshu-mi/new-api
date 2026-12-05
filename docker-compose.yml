@@ -1,8 +1,10 @@
 # New-API Docker Compose Configuration
 # 
 # Quick Start:
-#   1. docker-compose up -d
+#   1. On a Linux host with systemd, run:
+#      sudo bash deploy/install-compose.sh docker-compose.yml
 #   2. Access at http://localhost:3000
+#   For app-only deployment, run docker compose up -d.
 #
 # Using MySQL instead of PostgreSQL:
 #   1. Comment out the postgres service and SQL_DSN line 15

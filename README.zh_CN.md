@@ -217,10 +217,15 @@ cd new-api
 
 启动前编辑 `docker-compose.yml`：同时替换数据库、Redis 服务及对应连接串中的示例密码，并设置固定的随机 `SESSION_SECRET`（可用 `openssl rand -hex 32` 生成）。通过 HTTPS 访问控制台时，设置 `SESSION_COOKIE_SECURE=true`，并在 `SESSION_COOKIE_TRUSTED_URL` 中填写控制台对外的精确 HTTPS Origin。
 
+使用 `yunshu-mi/new-api` 镜像时，从 [yunshu-mi/new-api](https://github.com/yunshu-mi/new-api) 获取含 `deploy/` 的源码。在已安装 Docker Compose、Python 3.10 或更新版本及 curl 的 Linux systemd 宿主机上首次部署：
+
 ```bash
-docker compose up -d
-docker compose logs -f new-api
+sudo bash deploy/install-compose.sh docker-compose.yml
 ```
+
+这个命令会从正式镜像安装宿主机更新器，同时安装备份脚本，生成 Socket 挂载覆盖文件，然后启动应用和更新器。支持位于 `/data` 的 SQLite，以及同一 Compose 项目内使用独立数据目录的 `postgres` 或 `mysql` 服务。更新时会短暂停止该数据库服务以备份一致的数据目录。使用 Compose 文件配置加密密钥、数据库连接和其他服务环境，或将 Compose 引用的变量写入项目的 `.env`，供 systemd 启动时读取。
+
+部署后管理应用时，使用相同的项目名和两个 Compose 文件。只需运行应用时，也可直接执行 `docker compose up -d`。
 
 ### 后台安装正式版本
 
@@ -228,7 +233,7 @@ docker compose logs -f new-api
 
 系统更新页提供官方直连和镜像加速，可以分别选择版本来源和镜像来源。预检在宿主机执行，正式版本仍以 GitHub 为准，加速镜像按 GHCR 提供的摘要拉取。页面显示更新进度和新版更新器创建的已校验备份。手动回退需要超级管理员二次验证，更新器会先备份当前部署，再恢复选定备份。回退可能丢失选定备份之后写入的数据。
 
-首次启用时，从包含更新器的正式镜像提取程序。已有更新器的部署需一并升级宿主机更新器，已有 Compose 覆盖文件可以继续使用。替换下面的版本、Compose 路径和 Compose 项目名，使用现有部署的配置：
+已运行的部署，或使用外部数据库、独立日志库的部署，可以按以下步骤手动启用并接入自己的快照程序。已有更新器的部署需一并升级宿主机更新器，已有 Compose 覆盖文件可以继续使用。替换下面的版本、Compose 路径和 Compose 项目名，使用现有部署的配置：
 
 ```bash
 RELEASE_TAG=vX.Y.Z

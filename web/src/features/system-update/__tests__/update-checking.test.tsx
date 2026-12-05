@@ -945,23 +945,72 @@ describe('system updates panel', () => {
   const mirror = { github: 'proxy', registry: 'mirror' }
   const backupId = 'backup-20261204T150405Z-123'
 
-  test('shows the panel and disables actions without the host updater', async () => {
+  test.each([
+    ['disabled', 'v1.1', 'Up to date'],
+    ['unavailable', 'v1.0', 'Update available'],
+  ])(
+    'checks stable releases while the host updater is %s',
+    async (phase, current, versionStatus) => {
+      const user = userEvent.setup()
+      fetchMock.mockResolvedValue(
+        new Response(
+          JSON.stringify({ ...release, tag_name: 'v1.1', prerelease: false })
+        )
+      )
+      vi.mocked(api.get).mockResolvedValue({
+        data: { success: true, data: { phase } },
+      })
+      const post = vi.spyOn(api, 'post')
+      render(<SystemUpdatePanel version={current} />, { wrapper: Wrapper })
+
+      expect(
+        await screen.findByText('Host updater is unavailable')
+      ).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Setup guide' })).toHaveAttribute(
+        'href',
+        expect.stringContaining('yunshu-mi/new-api/')
+      )
+      for (const name of ['Test connectivity', 'Install update', 'Roll back']) {
+        expect(screen.getByRole('button', { name })).toBeDisabled()
+      }
+
+      await user.click(
+        screen.getByRole('button', { name: 'Check for updates' })
+      )
+      expect(await screen.findByText(versionStatus)).toBeInTheDocument()
+      expect(
+        screen.getByRole('link', { name: 'Go to GitHub' })
+      ).toHaveAttribute(
+        'href',
+        'https://github.com/yunshu-mi/new-api/releases/tag/v1.1'
+      )
+      expect(fetchMock).toHaveBeenCalledWith(
+        'https://api.github.com/repos/yunshu-mi/new-api/releases/latest',
+        expect.objectContaining({ credentials: 'omit' })
+      )
+      expect(post).not.toHaveBeenCalled()
+      expect(
+        screen.getByRole('button', { name: 'Install update' })
+      ).toBeDisabled()
+    }
+  )
+
+  test('shows a version check error when GitHub is unreachable', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockRejectedValue(new Error('Connection failed'))
     vi.mocked(api.get).mockResolvedValue({
       data: { success: true, data: { phase: 'disabled' } },
     })
-    render(<SystemUpdatePanel version='v1.0' />, { wrapper: Wrapper })
+    render(<SystemUpdatePanel version='v1.1' />, { wrapper: Wrapper })
 
+    await screen.findByText('Host updater is unavailable')
+    await user.click(screen.getByRole('button', { name: 'Check for updates' }))
     expect(
-      await screen.findByText('Host updater is unavailable')
+      await screen.findByText('Failed to check for updates')
     ).toBeInTheDocument()
-    for (const name of [
-      'Check for updates',
-      'Test connectivity',
-      'Install update',
-      'Roll back',
-    ]) {
-      expect(screen.getByRole('button', { name })).toBeDisabled()
-    }
+    expect(
+      screen.getByRole('button', { name: 'Check for updates' })
+    ).toBeEnabled()
   })
 
   test('tests draft sources, saves them and gates install on preflight', async () => {

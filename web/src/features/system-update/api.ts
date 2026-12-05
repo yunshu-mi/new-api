@@ -138,7 +138,8 @@ export class UpdateCheckError extends Error {
 }
 
 export async function fetchLatestSystemRelease(
-  signal: AbortSignal
+  signal: AbortSignal,
+  repository = getSystemReleaseRepository()
 ): Promise<SystemRelease | null> {
   const controller = new AbortController()
   const cancel = () => controller.abort()
@@ -147,7 +148,6 @@ export async function fetchLatestSystemRelease(
   const timeout = setTimeout(cancel, 10_000)
 
   try {
-    const repository = getSystemReleaseRepository()
     const managed = repository === managedReleaseRepository
     const path = managed ? '/latest' : '?per_page=100'
     const response = await fetch(
