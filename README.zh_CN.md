@@ -208,14 +208,18 @@ curl --fail-with-body http://localhost:3000/v1/responses \
 
 ### Docker Compose
 
-仓库的 [Compose 配置](./docker-compose.yml) 默认启动 **New API + PostgreSQL + Redis**，并提供 MySQL 和独立 ClickHouse 日志库的配置示例。
+仓库的 [Compose 配置](./docker-compose.yml) 默认启动 **New API + PostgreSQL 17 + Redis**，并提供 MySQL 和独立 ClickHouse 日志库的配置示例。已有 PostgreSQL 15 数据卷需完成数据库大版本迁移，才能用 PostgreSQL 17 启动。
 
 ```bash
 git clone https://github.com/QuantumNous/new-api.git
 cd new-api
 ```
 
-启动前编辑 `docker-compose.yml`：同时替换数据库、Redis 服务及对应连接串中的示例密码，并设置固定的随机 `SESSION_SECRET`（可用 `openssl rand -hex 32` 生成）。通过 HTTPS 访问控制台时，设置 `SESSION_COOKIE_SECURE=true`，并在 `SESSION_COOKIE_TRUSTED_URL` 中填写控制台对外的精确 HTTPS Origin。
+首次生产部署前，分别为数据库密码、Redis 密码和 `SESSION_SECRET` 生成独立随机值，例如每项单独运行一次 `openssl rand -hex 32`。将这些值保存在服务器的项目 `.env` 中，用 `chmod 600 .env` 限制文件权限，重启后继续使用同一份凭据。
+
+编辑 `docker-compose.yml` 时，将服务和连接串里的示例密码替换为变量引用。数据库服务和 `SQL_DSN` 使用同一个数据库密码变量，Redis 启动参数和 `REDIS_CONN_STRING` 使用同一个 Redis 密码变量。Git 已忽略 `.env`，真实密码和密钥也不得写进受 Git 跟踪的文件。
+
+通过 HTTPS 访问控制台时，设置 `SESSION_COOKIE_SECURE=true`，并在 `SESSION_COOKIE_TRUSTED_URL` 中填写控制台对外的精确 HTTPS Origin。
 
 使用 `yunshu-mi/new-api` 镜像时，从 [yunshu-mi/new-api](https://github.com/yunshu-mi/new-api) 获取含 `deploy/` 的源码。在已安装 Docker Compose、Python 3.10 或更新版本及 curl 的 Linux systemd 宿主机上首次部署：
 
@@ -223,7 +227,7 @@ cd new-api
 sudo bash deploy/install-compose.sh docker-compose.yml
 ```
 
-这个命令会从正式镜像安装宿主机更新器，同时安装备份脚本，生成 Socket 挂载覆盖文件，然后启动应用和更新器。支持位于 `/data` 的 SQLite，以及同一 Compose 项目内使用独立数据目录的 `postgres` 或 `mysql` 服务。更新时会短暂停止该数据库服务以备份一致的数据目录。使用 Compose 文件配置加密密钥、数据库连接和其他服务环境，或将 Compose 引用的变量写入项目的 `.env`，供 systemd 启动时读取。
+首次服务器部署要求 `SQL_DSN` 指向 PostgreSQL 或 MySQL。安装脚本会从正式镜像安装宿主机更新器和备份脚本，生成 Socket 挂载覆盖文件，再启动应用和更新器。内置备份支持同一 Compose 项目内使用独立数据目录的 `postgres` 或 `mysql` 服务。更新时会短暂停止该数据库服务以备份一致的数据目录。
 
 部署后管理应用时，使用相同的项目名和两个 Compose 文件。只需运行应用时，也可直接执行 `docker compose up -d`。
 

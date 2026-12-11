@@ -72,6 +72,9 @@ else
     image=$("${compose[@]}" config --format json | python3 -c '
 import json, sys
 app = json.load(sys.stdin)["services"]["new-api"]
+dsn = (app.get("environment", {}).get("SQL_DSN") or "").strip()
+if not dsn or dsn.startswith("local"):
+    sys.exit("server deployment requires a PostgreSQL or MySQL SQL_DSN")
 if app.get("user") not in (None, "", "0", "0:0", "root", "root:root"):
     sys.exit("new-api must run as root inside the container to use the updater socket")
 print(app.get("image", ""))
